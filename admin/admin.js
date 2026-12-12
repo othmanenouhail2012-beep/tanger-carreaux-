@@ -1306,7 +1306,7 @@ document.addEventListener("DOMContentLoaded", function () {
   // (pas d'endpoint dédié dans le périmètre validé), voir updateOrderStatusRemote.
   var ordersCache = null;
   // Mis à true uniquement sur un vrai 401 (pas de session valide) -- distingue "pas
-  // connecté" (doit afficher l'écran de connexion) d'une simple panne réseau/DB (ne
+  // autorisé" (affiche l'écran "lien secret requis") d'une simple panne réseau/DB (ne
   // doit jamais bloquer l'accès, voir bootstrapAdmin plus bas).
   var authRequired = false;
   var PAYMENT_METHOD_LABELS = {
@@ -1863,6 +1863,7 @@ document.addEventListener("DOMContentLoaded", function () {
       showToast("Déconnexion...");
       var done = function () { window.location.href = "../index.html"; };
       if (location.protocol === "file:") { setTimeout(done, 500); return; }
+      forgetAccessKey();
       fetch("/api/auth/admin?action=logout", { method: "POST", credentials: "same-origin" })
         .catch(function () {})
         .then(function () { setTimeout(done, 400); });
@@ -2397,64 +2398,6 @@ document.addEventListener("DOMContentLoaded", function () {
           seedProductsBtn.disabled = false;
           status.textContent = "Service momentanément indisponible -- réessaie plus tard.";
           status.classList.add("is-error");
-        });
-    });
-  }
-
-  // ---------- Mon compte (changer email / mot de passe) ----------
-  var accountForm = document.querySelector("#accountForm");
-  if (accountForm) {
-    accountForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var status = document.querySelector("#accountStatus");
-      status.classList.remove("is-error");
-      var currentPassword = document.querySelector("#accCurrentPassword").value;
-      var newEmail = document.querySelector("#accNewEmail").value.trim();
-      var newPassword = document.querySelector("#accNewPassword").value;
-
-      if (location.protocol === "file:") {
-        status.textContent = "Indisponible en local (fichier ouvert directement) -- utilisable une fois le site déployé.";
-        status.classList.add("show", "is-error");
-        return;
-      }
-      if (!newEmail && !newPassword) {
-        status.textContent = "Renseigne un nouvel email et/ou un nouveau mot de passe.";
-        status.classList.add("show", "is-error");
-        return;
-      }
-      if (newPassword && newPassword.length < 8) {
-        status.textContent = "Le nouveau mot de passe doit contenir au moins 8 caractères.";
-        status.classList.add("show", "is-error");
-        return;
-      }
-
-      var body = { currentPassword: currentPassword };
-      if (newEmail) body.newEmail = newEmail;
-      if (newPassword) body.newPassword = newPassword;
-
-      fetch("/api/auth/admin?action=update-account", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      })
-        .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
-        .then(function (r) {
-          if (!r.ok) {
-            status.textContent = r.data.error || "Mise à jour impossible.";
-            status.classList.add("show", "is-error");
-            return;
-          }
-          status.textContent = "Compte mis à jour avec succès.";
-          status.classList.remove("is-error");
-          status.classList.add("show");
-          document.querySelector("#accCurrentPassword").value = "";
-          document.querySelector("#accNewPassword").value = "";
-          showToast("Identifiants du compte mis à jour.");
-        })
-        .catch(function () {
-          status.textContent = "Service momentanément indisponible -- réessaie plus tard.";
-          status.classList.add("show", "is-error");
         });
     });
   }
@@ -3865,22 +3808,70 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
-  // ---------- Authentification admin + Initialisation ----------
-  var adminLoginScreen = document.querySelector("#adminLoginScreen");
+  // ---------- Accès par lien secret + Initialisation ----------
+  // Plus d'email ni de mot de passe (demande explicite du 12/12/2026) : le gérant ouvre
+  // https://<site>/admin/#cle=<ADMIN_ACCESS_KEY>. La clé est lue après le "#" (jamais
+  // envoyée au serveur avec la page, donc absente des logs), retenue dans ce navigateur
+  // (localStorage) pour que /admin/ suffise ensuite, et échangée contre la session admin
+  // habituelle (cookie signé) via /api/auth/admin?action=key-login.
+  var ACCESS_KEY_STORAGE = "tc-admin-access-key";
+  var adminAccessScreen = document.querySelector("#adminAccessScreen");
+  var adminAccessMessage = document.querySelector("#adminAccessMessage");
   var adminShell = document.querySelector("#adminShell");
-  var adminLoginForm = document.querySelector("#adminLoginForm");
+  var accessDeniedMessage = "Accès réservé : ouvre le tableau de bord avec ton lien secret.";
+
+  function readAccessKey() {
+    var match = (location.hash || "").match(/(?:^#|&)cle=([^&]+)/);
+    if (match) {
+      var fromUrl = "";
+      try { fromUrl = decodeURIComponent(match[1]).trim(); } catch (e) { fromUrl = ""; }
+      if (fromUrl) {
+        try { localStorage.setItem(ACCESS_KEY_STORAGE, fromUrl); } catch (e) {}
+        return fromUrl;
+      }
+    }
+    try { return localStorage.getItem(ACCESS_KEY_STORAGE) || ""; } catch (e) { return ""; }
+  }
+  function forgetAccessKey() {
+    try { localStorage.removeItem(ACCESS_KEY_STORAGE); } catch (e) {}
+  }
+  // Lien collé dans un onglet déjà ouvert sur /admin/ : le navigateur ne change que la
+  // partie après "#" sans recharger -- on recharge pour que la clé soit prise en compte.
+  window.addEventListener("hashchange", function () {
+    if (/(?:^#|&)cle=/.test(location.hash)) location.reload();
+  });
+
+  // Résout toujours (jamais d'exception) : une panne réseau ne doit pas bloquer l'accès
+  // si un cookie de session valide existe déjà -- c'est refreshOrdersFromApi() qui
+  // tranche ensuite via authRequired, comme avant.
+  function loginWithAccessKey(key) {
+    return fetch("/api/auth/admin?action=key-login", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: key })
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (res.status === 401) {
+            forgetAccessKey();
+            accessDeniedMessage = "Ce lien d'accès n'est plus valide. Utilise ton lien secret à jour.";
+          } else if (res.status === 503) {
+            accessDeniedMessage = data.error || "Lien d'accès pas encore configuré dans Vercel.";
+          }
+        });
+      })
+      .catch(function () {});
+  }
 
   function showAdminShell() {
-    if (adminLoginScreen) adminLoginScreen.setAttribute("aria-hidden", "true");
-    if (adminLoginScreen) adminLoginScreen.style.display = "none";
+    if (adminAccessScreen) adminAccessScreen.style.display = "none";
     if (adminShell) adminShell.hidden = false;
   }
-  function showAdminLoginScreen() {
+  function showAccessDenied() {
     if (adminShell) adminShell.hidden = true;
-    if (adminLoginScreen) {
-      adminLoginScreen.style.display = "";
-      adminLoginScreen.setAttribute("aria-hidden", "false");
-    }
+    if (adminAccessMessage) adminAccessMessage.textContent = accessDeniedMessage;
+    if (adminAccessScreen) adminAccessScreen.style.display = "";
   }
 
   function startAdminApp() {
@@ -3894,48 +3885,18 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   // Ouvert directement en local (double-clic sur le fichier, file://) : aucune API
-  // n'est joignable dans ce contexte, donc jamais d'écran de connexion -- accès direct
-  // au tableau de bord (données locales uniquement). Voir aussi accountForm plus haut.
-  // Sur le vrai site déployé : l'écran de connexion protège l'accès (compte manager
-  // requis, voir api/auth/admin.js). Toute panne réseau/DB une fois connecté ne
-  // redonne jamais cet écran (authRequired ne passe à true que sur un vrai 401).
+  // n'est joignable, accès direct au tableau de bord (données locales uniquement).
+  // Sur le vrai site : il faut le lien secret (ou une session encore valide). Toute panne
+  // réseau/DB ne bloque jamais l'accès (authRequired ne passe à true que sur un vrai 401).
   function bootstrapAdmin() {
     if (location.protocol === "file:") { startAdminApp(); return; }
-    Promise.all([refreshOrdersFromApi(), refreshPageEditsFromApi()]).then(function () {
-      if (authRequired) { showAdminLoginScreen(); return; }
-      startAdminApp();
-    });
-  }
-
-  if (adminLoginForm) {
-    adminLoginForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var status = document.querySelector("#loginStatus");
-      status.classList.remove("is-error");
-      var email = document.querySelector("#loginEmail").value.trim();
-      var password = document.querySelector("#loginPassword").value;
-      fetch("/api/auth/admin?action=login", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email, password: password })
-      })
-        .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
-        .then(function (r) {
-          if (!r.ok) {
-            status.textContent = r.data.error || "Connexion impossible.";
-            status.classList.add("show", "is-error");
-            return;
-          }
-          authRequired = false;
-          adminLoginForm.reset();
-          bootstrapAdmin();
-        })
-        .catch(function () {
-          status.textContent = "Service momentanément indisponible -- réessaie plus tard.";
-          status.classList.add("show", "is-error");
-        });
-    });
+    var key = readAccessKey();
+    (key ? loginWithAccessKey(key) : Promise.resolve())
+      .then(function () { return Promise.all([refreshOrdersFromApi(), refreshPageEditsFromApi()]); })
+      .then(function () {
+        if (authRequired) { showAccessDenied(); return; }
+        startAdminApp();
+      });
   }
 
   bootstrapAdmin();

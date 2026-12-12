@@ -904,7 +904,7 @@ h1, h2, h3, h4 { font-family: var(--a-ff-serif); font-weight: 600; margin: 0; co
 .admin-media-tile-logo { width: 120px; flex-shrink: 0; }
 .admin-media-tile-logo img { object-fit: contain; background: #fff; padding: 10px; }
 
-/* ---------- Écran de connexion ---------- */
+/* ---------- Écran d'accès (lien secret) ---------- */
 .admin-login-screen {
   position: fixed;
   inset: 0;
@@ -926,8 +926,8 @@ h1, h2, h3, h4 { font-family: var(--a-ff-serif); font-weight: 600; margin: 0; co
   text-align: center;
 }
 .admin-login-logo { height: 34px; margin: 0 auto 22px; display: block; }
+.admin-login-logo-light { display: none; }
+html[data-theme="light"] .admin-login-logo-dark { display: none; }
+html[data-theme="light"] .admin-login-logo-light { display: block; }
 .admin-login-card h1 { font-family: var(--a-ff-serif); font-size: 1.5rem; color: var(--a-ink); margin: 0 0 6px; }
-.admin-login-card > p { color: var(--a-muted); font-size: 0.86rem; margin: 0 0 26px; }
-.admin-login-card form { text-align: left; display: flex; flex-direction: column; gap: 16px; }
-.admin-btn-block { width: 100%; justify-content: center; }
-.admin-login-card .admin-form-status { min-height: 18px; }
+.admin-login-card > p { color: var(--a-muted); font-size: 0.86rem; margin: 0; line-height: 1.5; }

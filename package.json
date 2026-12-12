@@ -5,7 +5,6 @@
   "description": "Site Tanger Carreaux — front statique (racine) + backend serverless (/api) pour paiement YouCan Pay et espace client.",
   "scripts": {
     "dev": "vercel dev",
-    "seed:admin": "node db/seed-admin.js",
     "seed:products": "node db/seed-products.js"
   },
   "dependencies": {
