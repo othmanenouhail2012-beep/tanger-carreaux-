@@ -15,6 +15,8 @@
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto; -- pour gen_random_uuid()
 
+-- Plus utilisée depuis le 12/12/2026 : le back-office est ouvert sans identifiants
+-- (voir requireAdmin dans lib/auth.js). Conservée pour ne rien casser en base.
 CREATE TABLE IF NOT EXISTS admin_users (
   id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email         TEXT NOT NULL UNIQUE,
