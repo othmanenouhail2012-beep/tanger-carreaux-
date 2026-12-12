@@ -11,7 +11,7 @@
 //
 // Petit hub d'administration générique par ressource (?resource=...), pour rester sous
 // la limite de 12 fonctions serverless du forfait Vercel Hobby plutôt que créer un
-// fichier par nouvelle fonctionnalité admin (voir api/auth/admin.js pour le même choix
+// fichier par nouvelle fonctionnalité admin (voir api/auth/customer.js pour le même choix
 // appliqué aux comptes).
 const { sql } = require("../../lib/db");
 const { requireAdmin } = require("../../lib/auth");

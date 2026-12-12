@@ -1305,10 +1305,6 @@ document.addEventListener("DOMContentLoaded", function () {
   // suppression de commande et attribution vendeur restent volontairement locales
   // (pas d'endpoint dédié dans le périmètre validé), voir updateOrderStatusRemote.
   var ordersCache = null;
-  // Mis à true uniquement sur un vrai 401 (pas de session valide) -- distingue "pas
-  // autorisé" (affiche l'écran "lien secret requis") d'une simple panne réseau/DB (ne
-  // doit jamais bloquer l'accès, voir bootstrapAdmin plus bas).
-  var authRequired = false;
   var PAYMENT_METHOD_LABELS = {
     cod: "Paiement à la livraison",
     showroom: "Paiement au showroom",
@@ -1336,8 +1332,6 @@ document.addEventListener("DOMContentLoaded", function () {
   function refreshOrdersFromApi() {
     return fetch("/api/admin/orders", { credentials: "same-origin" })
       .then(function (res) {
-        if (res.status === 401) { authRequired = true; return null; }
-        authRequired = false;
         if (!res.ok) throw new Error("Erreur serveur (" + res.status + ")");
         return res.json();
       })
@@ -1862,11 +1856,7 @@ document.addEventListener("DOMContentLoaded", function () {
     logoutBtn.addEventListener("click", function () {
       showToast("Déconnexion...");
       var done = function () { window.location.href = "../index.html"; };
-      if (location.protocol === "file:") { setTimeout(done, 500); return; }
-      forgetAccessKey();
-      fetch("/api/auth/admin?action=logout", { method: "POST", credentials: "same-origin" })
-        .catch(function () {})
-        .then(function () { setTimeout(done, 400); });
+      setTimeout(done, 400);
     });
   }
 
@@ -3808,74 +3798,14 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
-  // ---------- Accès par lien secret + Initialisation ----------
-  // Plus d'email ni de mot de passe (demande explicite du 12/12/2026) : le gérant ouvre
-  // https://<site>/admin/#cle=<ADMIN_ACCESS_KEY>. La clé est lue après le "#" (jamais
-  // envoyée au serveur avec la page, donc absente des logs), retenue dans ce navigateur
-  // (localStorage) pour que /admin/ suffise ensuite, et échangée contre la session admin
-  // habituelle (cookie signé) via /api/auth/admin?action=key-login.
-  var ACCESS_KEY_STORAGE = "tc-admin-access-key";
-  var adminAccessScreen = document.querySelector("#adminAccessScreen");
-  var adminAccessMessage = document.querySelector("#adminAccessMessage");
+  // ---------- Initialisation ----------
+  // Accès direct, sans identifiants (demande explicite du 12/12/2026 : plus d'email, de
+  // mot de passe ni de lien secret). Sur le vrai site, on charge d'abord les données
+  // serveur (commandes, éditeur de contenu) ; en cas de panne réseau/DB, secours local.
   var adminShell = document.querySelector("#adminShell");
-  var accessDeniedMessage = "Accès réservé : ouvre le tableau de bord avec ton lien secret.";
-
-  function readAccessKey() {
-    var match = (location.hash || "").match(/(?:^#|&)cle=([^&]+)/);
-    if (match) {
-      var fromUrl = "";
-      try { fromUrl = decodeURIComponent(match[1]).trim(); } catch (e) { fromUrl = ""; }
-      if (fromUrl) {
-        try { localStorage.setItem(ACCESS_KEY_STORAGE, fromUrl); } catch (e) {}
-        return fromUrl;
-      }
-    }
-    try { return localStorage.getItem(ACCESS_KEY_STORAGE) || ""; } catch (e) { return ""; }
-  }
-  function forgetAccessKey() {
-    try { localStorage.removeItem(ACCESS_KEY_STORAGE); } catch (e) {}
-  }
-  // Lien collé dans un onglet déjà ouvert sur /admin/ : le navigateur ne change que la
-  // partie après "#" sans recharger -- on recharge pour que la clé soit prise en compte.
-  window.addEventListener("hashchange", function () {
-    if (/(?:^#|&)cle=/.test(location.hash)) location.reload();
-  });
-
-  // Résout toujours (jamais d'exception) : une panne réseau ne doit pas bloquer l'accès
-  // si un cookie de session valide existe déjà -- c'est refreshOrdersFromApi() qui
-  // tranche ensuite via authRequired, comme avant.
-  function loginWithAccessKey(key) {
-    return fetch("/api/auth/admin?action=key-login", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key: key })
-    })
-      .then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          if (res.status === 401) {
-            forgetAccessKey();
-            accessDeniedMessage = "Ce lien d'accès n'est plus valide. Utilise ton lien secret à jour.";
-          } else if (res.status === 503) {
-            accessDeniedMessage = data.error || "Lien d'accès pas encore configuré dans Vercel.";
-          }
-        });
-      })
-      .catch(function () {});
-  }
-
-  function showAdminShell() {
-    if (adminAccessScreen) adminAccessScreen.style.display = "none";
-    if (adminShell) adminShell.hidden = false;
-  }
-  function showAccessDenied() {
-    if (adminShell) adminShell.hidden = true;
-    if (adminAccessMessage) adminAccessMessage.textContent = accessDeniedMessage;
-    if (adminAccessScreen) adminAccessScreen.style.display = "";
-  }
 
   function startAdminApp() {
-    showAdminShell();
+    if (adminShell) adminShell.hidden = false;
     getProducts();
     fillSettingsForm();
     renderDashboard();
@@ -3884,19 +3814,9 @@ document.addEventListener("DOMContentLoaded", function () {
     renderCatalogStats();
   }
 
-  // Ouvert directement en local (double-clic sur le fichier, file://) : aucune API
-  // n'est joignable, accès direct au tableau de bord (données locales uniquement).
-  // Sur le vrai site : il faut le lien secret (ou une session encore valide). Toute panne
-  // réseau/DB ne bloque jamais l'accès (authRequired ne passe à true que sur un vrai 401).
   function bootstrapAdmin() {
     if (location.protocol === "file:") { startAdminApp(); return; }
-    var key = readAccessKey();
-    (key ? loginWithAccessKey(key) : Promise.resolve())
-      .then(function () { return Promise.all([refreshOrdersFromApi(), refreshPageEditsFromApi()]); })
-      .then(function () {
-        if (authRequired) { showAccessDenied(); return; }
-        startAdminApp();
-      });
+    Promise.all([refreshOrdersFromApi(), refreshPageEditsFromApi()]).then(startAdminApp);
   }
 
   bootstrapAdmin();
